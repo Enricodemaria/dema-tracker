@@ -766,6 +766,13 @@ function periodStats(from,to){
     food:incasso?mp/incasso:NaN,ebitda:incasso?utile/incasso:NaN,aperti,
     best:aperti.reduce((m,r)=>!m||tot(r)>tot(m)?r:m,null),worst:aperti.reduce((m,r)=>!m||tot(r)<tot(m)?r:m,null)};
 }
+function spBreak(from,to){
+  const cat={},voc={};
+  DB.spese.filter(r=>r.data>=from&&r.data<=to).forEach(r=>{
+    cat[r.categoria]=(cat[r.categoria]||0)+r.importo;
+    if(r.categoria!=='Materie Prime'){const k=keyD(r.desc);(voc[k]=voc[k]||{n:String(r.desc).trim(),v:0}).v+=r.importo}});
+  return {cat,voc,ann:annShare(from,to)};
+}
 function cmpInit(){
   const ys=Array.from(new Set(DB.incassi.map(r=>r.data.slice(0,4)))).sort(),C=UI.cmp;
   if(ys.length<2)return ys;
@@ -854,6 +861,22 @@ function vConfronto(){
     cmpRow('Media giornaliera',pA.media,pB.media,fmtE(pA.media),fmtE(pB.media),O()),
     cmpRow('Food cost %',pA.food,pB.food,pct(pA.food),pct(pB.food),O({pt:1,inv:1})),
     cmpRow('EBITDA %',pA.ebitda,pB.ebitda,pct(pA.ebitda),pct(pB.ebitda),O({pt:1}))];
+  // dettaglio spese: per categoria e fisse (stesso periodo)
+  const bA=spBreak(aFrom,aTo),bB=spBreak(C.da,C.dt),E=v=>fmtE(v);
+  const cats=Array.from(new Set(DB.setup.categorie.concat(Object.keys(bA.cat),Object.keys(bB.cat))));
+  const catRows=cats.filter(c=>(bA.cat[c]||0)||(bB.cat[c]||0)).map(c=>cmpRow(esc(c),bA.cat[c]||0,bB.cat[c]||0,E(bA.cat[c]||0),E(bB.cat[c]||0),O({inv:1}))).join('')
+    +((bA.ann||bB.ann)?cmpRow('Annuali e una tantum (quota)',bA.ann,bB.ann,E(bA.ann),E(bB.ann),O({inv:1})):'');
+  const catTot=cmpRow('Spese totali',pA.spese,pB.spese,E(pA.spese),E(pB.spese),O({inv:1}))
+    +cmpRow('Spese su incasso',pA.incasso?pA.spese/pA.incasso:NaN,pB.incasso?pB.spese/pB.incasso:NaN,pct(pA.incasso?pA.spese/pA.incasso:NaN),pct(pB.incasso?pB.spese/pB.incasso:NaN),O({pt:1,inv:1}));
+  const keys=Array.from(new Set(Object.keys(bA.voc).concat(Object.keys(bB.voc)))).map(k=>({k,n:(bB.voc[k]||bA.voc[k]).n,a:bA.voc[k]?bA.voc[k].v:0,b:bB.voc[k]?bB.voc[k].v:0})).sort((x,y)=>(y.a+y.b)-(x.a+x.b));
+  const TOP=12,top=keys.slice(0,TOP),rest=keys.slice(TOP);
+  const vocRows=top.map(x=>cmpRow(esc(x.n),x.a,x.b,E(x.a),E(x.b),O({inv:1}))).join('')
+    +(rest.length?cmpRow('Altre voci ('+rest.length+')',sum(rest.map(x=>x.a)),sum(rest.map(x=>x.b)),E(sum(rest.map(x=>x.a))),E(sum(rest.map(x=>x.b))),O({inv:1})):'')
+    +((bA.ann||bB.ann)?cmpRow('Annuali e una tantum (quota)',bA.ann,bB.ann,E(bA.ann),E(bB.ann),O({inv:1})):'');
+  const fA=sum(keys.map(x=>x.a))+bA.ann,fB=sum(keys.map(x=>x.b))+bB.ann;
+  const fisTot=cmpRow('Totale spese fisse',fA,fB,E(fA),E(fB),O({inv:1}))
+    +cmpRow('Fisse per giorno aperto',pA.ap?fA/pA.ap:NaN,pB.ap?fB/pB.ap:NaN,E(pA.ap?fA/pA.ap:NaN),E(pB.ap?fB/pB.ap:NaN),O({inv:1}))
+    +cmpRow('Fisse su incasso',pA.incasso?fA/pA.incasso:NaN,pB.incasso?fB/pB.incasso:NaN,pct(pA.incasso?fA/pA.incasso:NaN),pct(pB.incasso?fB/pB.incasso:NaN),O({pt:1,inv:1}));
   // giorno della settimana nel periodo
   const wdRow=(d,i)=>{const ra=pA.aperti.filter(r=>dow(r.data)===d),rb=pB.aperti.filter(r=>dow(r.data)===d);
     const a=ra.length?sum(ra.map(tot))/ra.length:NaN,b=rb.length?sum(rb.map(tot))/rb.length:NaN,dv=(isFinite(a)&&isFinite(b)&&a)?(b-a)/a:NaN;
@@ -891,6 +914,10 @@ function vConfronto(){
     <div class="row" style="margin-bottom:10px"><div><label for="cmp_da">Dal</label><input type="date" id="cmp_da" data-cmp="da" value="${C.da}" min="${B}-01-01" max="${B}-12-31"></div><div><label for="cmp_dt">Al</label><input type="date" id="cmp_dt" data-cmp="dt" value="${C.dt}" min="${B}-01-01" max="${B}-12-31"></div>
       <button class="btn sec sm" data-act="cmp-ytd">Da inizio anno a oggi</button><button class="btn sec sm" data-act="cmp-full">Anno intero</button></div>
     <div class="tblwrap"><table class="tbl cmpt">${head}<tbody>${per.join('')}</tbody></table></div></div>
+  <div class="card"><h2>Spese per categoria</h2><p class="note" style="margin-top:0">Stesso periodo di sopra (${fmtD(aFrom)} → ${fmtD(aTo)} contro ${fmtD(C.da)} → ${fmtD(C.dt)}). Per l'anno intero premi "Anno intero" nel riquadro "Stesso periodo". Le spese annuali sono spalmate in dodicesimi.</p>
+    <div class="tblwrap"><table class="tbl cmpt">${head}<tbody>${catRows}</tbody><tbody class="tsum">${catTot}</tbody></table></div></div>
+  <div class="card"><h2>Spese fisse</h2><p class="note" style="margin-top:0">Tutte le spese tranne le materie prime, voce per voce (le prime ${TOP} per importo, le altre raggruppate), nello stesso periodo.</p>
+    <div class="tblwrap"><table class="tbl cmpt">${head}<tbody>${vocRows}</tbody><tbody class="tsum">${fisTot}</tbody></table></div></div>
   <div class="card"><h2>Per giorno della settimana</h2><p class="note" style="margin-top:0">Media sui giorni aperti dello stesso periodo, tra parentesi quanti giorni.</p>
     <div class="tblwrap"><table class="tbl cmpt">${head}<tbody>${[1,2,3,4,5,6,0].map(wdRow).join('')}</tbody></table></div></div>`;
 }
